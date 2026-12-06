@@ -539,58 +539,55 @@ length(churners)</code></pre>
 <div id="letter-to-your-manager-at-most-500-words" class="section level3">
 <h3>Letter to your manager (at most 500 words)</h3>
 <p>Dear Manager,</p>
-<p><strong>The goal.</strong> We have 8,000 past customers for whom we
-know who left (10.6%), and 4,000 current customers for whom we do not.
-Each call costs 50 TL and saves 200 TL only if the customer was really
-about to leave. So a call pays off only when the chance of leaving is
-above 25% (200 × 0.25 = 50). Calling everyone would lose 230,000 TL on
-the past customers.</p>
-<p><strong>Cleaning.</strong> A few values were impossible (ages of 150
-and 199, negative bills). I marked them as unknown. Missing values were
-left as they are: the method I used handles them by asking a similar
-question on another column.</p>
-<p><strong>Why customers leave.</strong> I used a decision tree: a
-sequence of yes/no questions, like a fault-finding flowchart, learned
-from the past customers. It found three clear groups:</p>
+<p><strong>What we want.</strong> Some customers leave us every month.
+If we call someone who was about to leave, they stay and sign a 200 TL
+contract. Every call costs 50 TL. So a call is worth it only if there is
+at least a 1-in-4 chance (25%) that the person is about to leave.
+Calling everyone would be a disaster: on our 8,000 past customers it
+would have lost 230,000 TL, because only about 1 in 10 of them (10.6%)
+actually left.</p>
+<p><strong>What the data told me.</strong> I looked at 8,000 past
+customers whose outcome we know. First I fixed a few impossible values,
+such as ages of 150 and 199 and negative bills, by marking them as
+unknown. Then I let the computer build a decision tree: a set of simple
+yes/no rules that separate leavers from stayers. Three groups stand
+out:</p>
 <ul>
-<li><em>Bill shock:</em> extra charges of at least 169 TL. 139
-customers, 83% of them left.</li>
-<li><em>Slowed down:</em> the line was throttled on 7 or more days. 144
-customers, 78% left.</li>
-<li><em>Bad network for heavy talkers:</em> at least 6.7% dropped calls
-and about 25 hours of talk or more. 160 customers, 72% left.</li>
+<li>customers with at least 169 TL of extra charges on their bill: 139
+people, 83% left;</li>
+<li>customers whose internet was slowed down on 7 or more days: 144
+people, 78% left;</li>
+<li>heavy talkers (about 25 hours a month or more) on a bad network
+(6.7% or more dropped calls): 160 people, 72% left.</li>
 </ul>
-<p>The largest group of ordinary customers (7,344) left at only 6.5%,
-too low to be worth a call. These rules show where to look first
-(billing, data allowance, network quality), but they show what goes
-together with leaving, not its cause: a fix would have to be tested.</p>
-<p><strong>The model.</strong> One tree is unstable: a slightly
-different data set gives a different tree, like a single noisy
-measurement. So I used bagging: I built 50 trees, each on a random
-resample of the past customers, and averaged their answers. Averaging
-removes much of the noise. The result is a probability of leaving for
-every customer, and I call those above 25%.</p>
-<p><strong>How I checked it.</strong> A model must be tested on
-customers it has not seen. I split the 8,000 past customers into five
-equal parts (each with the same share of leavers), trained on four parts
-and tested on the fifth, five times. Measured in money on these unseen
-customers:</p>
+<p>The biggest group, 7,344 ordinary customers, left at only 6.5%, so
+calling them would waste money. These rules tell us where to look
+(bills, data allowance, network quality), but they show what goes
+together with leaving, not necessarily its cause.</p>
+<p><strong>How the prediction works.</strong> One tree alone is shaky:
+change the data a little and you get a different one, like a single
+noisy reading. So I built 50 trees, each from a slightly different
+random sample of customers, and averaged their answers, just as you
+would average many readings to cancel the noise. This gives every
+customer a chance of leaving, and I call everyone above 25%.</p>
+<p><strong>Did it really work?</strong> I tested it on customers it had
+never seen. I hid one fifth of the past customers, built the model on
+the rest, checked how much money it would have made on the hidden fifth,
+and repeated this five times. The result on 8,000 customers:</p>
 <ul>
-<li>a single pruned tree: 46,250 TL,</li>
-<li>bagging: 56,100 TL, and more than the tree in each of the five
-parts,</li>
-<li>a perfect prediction (knowing the future): 127,500 TL.</li>
+<li>one simple tree: 46,250 TL;</li>
+<li>the average of 50 trees: 56,100 TL, better in all five tests;</li>
+<li>knowing in advance exactly who leaves: 127,500 TL.</li>
 </ul>
-<p>The bagging figure is slightly optimistic, because I picked the
-better of two models on the same test. For bagging, the 25% threshold
-also gave the most money among the thresholds I tried (15% to 50%). The
-perfect value cannot be reached: 477 of the 850 leavers are in the
-ordinary group and look like everyone else, so finding them would mean
-calling many loyal customers too.</p>
-<p><strong>The result.</strong> The final model, trained on all 8,000
-past customers, selects 458 of the 4,000 current customers to call. With
-half as many customers, I expect roughly half of 56,100 TL: about 28,000
-TL.</p>
+<p>With the data we have, some leavers are hard to predict: 477 of the
+850 leavers looked like ordinary customers. My 56,100 TL is probably a
+bit optimistic, because I picked the better of two methods on the same
+tests. The 25% rule also beat the other cut-offs I tried (15% to
+50%).</p>
+<p><strong>What I recommend.</strong> The final model, trained on all
+8,000 past customers, picks 458 of our 4,000 current customers to call.
+Since we have half as many customers now, I expect about half the
+profit: roughly 28,000 TL.</p>
 <p>Best regards, Erkani Mert Tosun</p>
 </div>
 <div id="submission-do-not-change" class="section level3">
