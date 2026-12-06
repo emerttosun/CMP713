@@ -135,6 +135,9 @@ sapply(c(0.15, 0.2, 0.25, 0.3, 0.4, 0.5), function(t)
   c(threshold = t, pruned_tree = util(p_tree, d$churned, t), bagging = util(p_bag, d$churned, t)))
 # Reference points: knowing the future, and calling everyone
 c(perfect = 150 * sum(d$churned == "yes"), call_everyone = util(rep(1, nrow(d)), d$churned))
+# Utility in each fold (threshold 0.25): is bagging better in every fold, or only on average?
+rbind(pruned_tree = sapply(1:5, function(j) util(p_tree[fold == j], d$churned[fold == j])),
+      bagging     = sapply(1:5, function(j) util(p_bag[fold == j],  d$churned[fold == j])))
 ```
 
 ```{r final_model, cache=F}
@@ -150,7 +153,7 @@ length(churners)
 
 Dear Manager,
 
-**The goal.** We have 8,000 past customers for whom we know who left (10.6%), and 4,000 current customers for whom we do not. Each call costs 50 TL and saves 200 TL only if the customer was really about to leave. So a call pays off only when the chance of leaving is above 25% (200 × 0.25 = 50). Calling everyone would lose 230,000 TL on the past customers; the task is to find the small group worth calling.
+**The goal.** We have 8,000 past customers for whom we know who left (10.6%), and 4,000 current customers for whom we do not. Each call costs 50 TL and saves 200 TL only if the customer was really about to leave. So a call pays off only when the chance of leaving is above 25% (200 × 0.25 = 50). Calling everyone would lose 230,000 TL on the past customers.
 
 **Cleaning.** A few values were impossible (ages of 150 and 199, negative bills). I marked them as unknown. Missing values were left as they are: the method I used handles them by asking a similar question on another column.
 
@@ -160,19 +163,19 @@ Dear Manager,
 - *Slowed down:* the line was throttled on 7 or more days. 144 customers, 78% left.
 - *Bad network for heavy talkers:* at least 6.7% dropped calls and about 25 hours of talk or more. 160 customers, 72% left.
 
-The largest group of ordinary customers (7,344) left at only 6.5%, too low to be worth a call. These rules are also practical advice: billing alerts, data allowance offers and network repairs in the worst areas would prevent many departures.
+The largest group of ordinary customers (7,344) left at only 6.5%, too low to be worth a call. These rules show where to look first (billing, data allowance, network quality), but they show what goes together with leaving, not its cause: a fix would have to be tested.
 
-**The model.** One tree is unstable: a slightly different data set gives a different tree, like a single noisy measurement. So I used bagging: I built 50 trees, each on a random resample of the past customers, and averaged their answers. Averaging removes much of the noise, just as averaging many readings does. The result is a probability of leaving for every customer, and I call those above 25%.
+**The model.** One tree is unstable: a slightly different data set gives a different tree, like a single noisy measurement. So I used bagging: I built 50 trees, each on a random resample of the past customers, and averaged their answers. Averaging removes much of the noise. The result is a probability of leaving for every customer, and I call those above 25%.
 
 **How I checked it.** A model must be tested on customers it has not seen. I split the 8,000 past customers into five equal parts (each with the same share of leavers), trained on four parts and tested on the fifth, five times. Measured in money on these unseen customers:
 
 - a single pruned tree: 46,250 TL,
-- bagging: 56,100 TL,
+- bagging: 56,100 TL, and more than the tree in each of the five parts,
 - a perfect prediction (knowing the future): 127,500 TL.
 
-For bagging, the 25% threshold also gave the most money among the thresholds I tried (15% to 50%). The perfect value cannot be reached: more than half of the leavers (477 of 850) are in that ordinary group and look like everyone else in our data, so no method can find them without calling many loyal customers too.
+The bagging figure is slightly optimistic, because I picked the better of two models on the same test. For bagging, the 25% threshold also gave the most money among the thresholds I tried (15% to 50%). The perfect value cannot be reached: 477 of the 850 leavers are in the ordinary group and look like everyone else, so finding them would mean calling many loyal customers too.
 
-**The result.** The final model was trained on all 8,000 past customers and applied to the 4,000 current ones. It selects 458 customers to call. With half as many customers, I expect a profit of roughly half of 56,100 TL, about 28,000 TL.
+**The result.** The final model, trained on all 8,000 past customers, selects 458 of the 4,000 current customers to call. With half as many customers, I expect roughly half of 56,100 TL: about 28,000 TL.
 
 Best regards,
 Erkani Mert Tosun
