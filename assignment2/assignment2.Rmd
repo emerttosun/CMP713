@@ -1,0 +1,190 @@
+---
+output:
+  html_document: default
+  pdf_document: default
+---
+<style>
+    h1, h2{
+        text-align: center;
+    }
+
+    h1{
+        text-align: center;
+        font-size: 3em;
+        font-weight: bold;
+    }
+
+    h3{
+        font-weight: bold;
+        background-color: rgb(230, 230, 230);
+        padding-left: 20px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        margin-top: 50px;
+    }
+
+    table{
+        width: 100%;
+    }
+    
+    h4{
+        display: block;
+        width: 100%;
+        padding-right: 20px;
+        text-align: right;
+        font-weight: bold;
+        background-color: rgb(240,240,240);
+    }
+
+</style>
+
+# CMP713 Data Mining
+## 2026-2027 Fall - Assignment 2
+## Given 30/11/2026, Due 06/12/2026 (23:59)
+
+
+
+```{r, echo=F}
+library(knitr)
+student_name = "Erkani Mert Tosun"
+student_id   = "25123091"
+grades       = c(20, 10)
+given        = c(0, 0)
+
+head_matter <- data.frame(Name   = c(student_name, ""),
+                          ID     = c(student_id, ""),
+                          Points = c("Max", "Given"),
+                          List   = c(grades[1], given[1]),
+                          Letter = c(grades[2], given[2]),
+                          Total  = c(sum(grades), sum(given)))
+kable(head_matter)
+```
+
+A company hires you to figure out who will churn next. Employ your skills to find them all.
+
+The company is a mobile operator. Its data is in `customers.csv` and `customers_new.csv`; read the data dictionary (`customers_dictionary.md`).
+
+The company will call every customer on your list. A call costs **50 TL**. A customer who was about to leave is convinced and signs a new **200 TL** contract. Your list is graded by the money it makes on the customers in `customers_new.csv` who actually leave (**20 points**).
+
+Your manager is an electrical engineer who knows nothing about data mining. Explain to her what you did (**10 points**). Only this text is graded.
+
+**Rules**
+
+- Do not change anything in this document, other than `student_name` and `student_id` in the chunk above, and the two sections *Your work* and *Letter to your manager*.
+- You will submit **only your Rmd file**. I will knit it myself, in a folder that contains `customers.csv` and `customers_new.csv`. It must run from top to bottom without errors in less than 5 minutes. The last chunk of this document collects your list when it is knitted: put the `customer_id`s of the customers you want to be called into a character vector named `churners`. Knit the file yourself first and check that the table at the end says *yes*.
+- Never install new packages. Use only base R and the packages we used in the lectures.
+- You may use AI tools and you may discuss with your classmates, but you alone are responsible for what you submit.
+
+Good luck!
+
+
+### Fixed code (do not change)
+```{r fixed, cache=F, message=FALSE, warning=FALSE}
+customers     <- read.csv("customers.csv")         # 8,000 rows
+customers_new <- read.csv("customers_new.csv")     # 4,000 rows
+```
+
+
+### Your work
+```{r work, cache=F}
+library(rpart)
+# Data cleaning (invalid values -> NA); rpart handles NA with surrogate splits, so no imputation
+clean <- function(x) {
+  x$age[x$age > 100] <- NA
+  x$monthly_bill_TL[x$monthly_bill_TL < 0] <- NA
+  x$customer_id <- NULL
+  x
+}
+d   <- clean(customers);  d$churned <- factor(d$churned)
+new <- clean(customers_new)
+prop.table(table(d$churned))
+```
+
+```{r tree, cache=F}
+# A shallow decision tree (rpart, cp = 0.01): the main reasons for churn, as readable rules
+print(rpart(churned ~ ., d, control = rpart.control(cp = 0.01)))
+```
+
+```{r cv, cache=F}
+# Cost/benefit utility: a call to a churner earns 200 - 50 = 150 TL, any other call loses 50 TL.
+# Calling pays off when 200 * p - 50 > 0, i.e. when P(churn) > 0.25.
+util <- function(p, y, t = 0.25) sum(ifelse(y[p > t] == "yes", 150, -50))
+
+# Model 1: pruned decision tree (grow a large tree, prune at the lowest cross-validated error)
+pruned <- function(tr, te) {
+  big <- rpart(churned ~ ., tr, control = rpart.control(cp = 0.001))
+  best <- big$cptable[which.min(big$cptable[, "xerror"]), "CP"]
+  predict(prune(big, cp = best), te)[, "yes"]
+}
+# Model 2: bagging (50 trees on bootstrap samples, average of their churn probabilities)
+bag <- function(tr, te, B = 50) rowMeans(sapply(1:B, function(b)
+  predict(rpart(churned ~ ., tr[sample(nrow(tr), replace = TRUE), ],
+                control = rpart.control(cp = 0.001)), te)[, "yes"]))
+
+# Stratified 5-fold cross-validation: every customer is predicted by models that did not see it
+set.seed(1)
+fold <- integer(nrow(d))
+for (cl in c("no", "yes")) { i <- which(d$churned == cl); fold[i] <- sample(rep(1:5, length.out = length(i))) }
+p_tree <- p_bag <- numeric(nrow(d))
+for (j in 1:5) {
+  p_tree[fold == j] <- pruned(d[fold != j, ], d[fold == j, ])
+  p_bag[fold == j]  <- bag(d[fold != j, ], d[fold == j, ])
+}
+# Utility (TL on 8,000 customers) for several thresholds
+sapply(c(0.15, 0.2, 0.25, 0.3, 0.4, 0.5), function(t)
+  c(threshold = t, pruned_tree = util(p_tree, d$churned, t), bagging = util(p_bag, d$churned, t)))
+# Reference points: knowing the future, and calling everyone
+c(perfect = 150 * sum(d$churned == "yes"), call_everyone = util(rep(1, nrow(d)), d$churned))
+```
+
+```{r final_model, cache=F}
+# Final model: bagging refitted on all 8,000 customers, threshold 0.25
+set.seed(2)
+p_new    <- bag(d, new)
+churners <- customers_new$customer_id[p_new > 0.25]
+length(churners)
+```
+
+
+### Letter to your manager (at most 500 words)
+
+Dear Manager,
+
+**The goal.** We have 8,000 past customers for whom we know who left (10.6%), and 4,000 current customers for whom we do not. Each call costs 50 TL and saves 200 TL only if the customer was really about to leave. So a call pays off only when the chance of leaving is above 25% (200 × 0.25 = 50). Calling everyone would lose 230,000 TL on the past customers; the task is to find the small group worth calling.
+
+**Cleaning.** A few values were impossible (ages of 150 and 199, negative bills). I marked them as unknown. Missing values were left as they are: the method I used handles them by asking a similar question on another column.
+
+**Why customers leave.** I used a decision tree: a sequence of yes/no questions, like a fault-finding flowchart, learned from the past customers. It found three clear groups:
+
+- *Bill shock:* extra charges of at least 169 TL. 139 customers, 83% of them left.
+- *Slowed down:* the line was throttled on 7 or more days. 144 customers, 78% left.
+- *Bad network for heavy talkers:* at least 6.7% dropped calls and about 25 hours of talk or more. 160 customers, 72% left.
+
+The largest group of ordinary customers (7,344) left at only 6.5%, too low to be worth a call. These rules are also practical advice: billing alerts, data allowance offers and network repairs in the worst areas would prevent many departures.
+
+**The model.** One tree is unstable: a slightly different data set gives a different tree, like a single noisy measurement. So I used bagging: I built 50 trees, each on a random resample of the past customers, and averaged their answers. Averaging removes much of the noise, just as averaging many readings does. The result is a probability of leaving for every customer, and I call those above 25%.
+
+**How I checked it.** A model must be tested on customers it has not seen. I split the 8,000 past customers into five equal parts (each with the same share of leavers), trained on four parts and tested on the fifth, five times. Measured in money on these unseen customers:
+
+- a single pruned tree: 46,250 TL,
+- bagging: 56,100 TL,
+- a perfect prediction (knowing the future): 127,500 TL.
+
+For bagging, the 25% threshold also gave the most money among the thresholds I tried (15% to 50%). The perfect value cannot be reached: more than half of the leavers (477 of 850) are in that ordinary group and look like everyone else in our data, so no method can find them without calling many loyal customers too.
+
+**The result.** The final model was trained on all 8,000 past customers and applied to the 4,000 current ones. It selects 458 customers to call. With half as many customers, I expect a profit of roughly half of 56,100 TL, about 28,000 TL.
+
+Best regards,
+Erkani Mert Tosun
+
+
+### Submission (do not change)
+When this file is knitted, the chunk below collects `churners` (it writes `churners_<your id>.csv`). The table only tells whether your list is found in the required format.
+
+```{r final, echo=FALSE}
+ids <- read.csv("customers_new.csv")$customer_id          # re-read: your own code may have changed customers_new
+churners <- get0("churners", ifnotfound = NULL)
+ok <- is.character(churners) && length(churners) > 0 && all(churners %in% ids)
+if (ok) write.csv(data.frame(customer_id = unique(churners)), paste0("churners_", student_id, ".csv"), row.names = FALSE)
+kable(data.frame(item = "`churners` is ready", status = ifelse(ok, "yes", "NO")))
+```

@@ -2,3 +2,7 @@ imputed_*.csv
 split_*.csv
 *_cache/
 *_files/
+churners_*.csv
+.DS_Store
+.RData
+.Rhistory
