@@ -1,0 +1,247 @@
+---
+title: "CMP713 Assignment 3: Who Will Win the Election?"
+author: "Erkani Mert Tosun, 25123091"
+output: html_document
+---
+
+**Given:** Monday, 21/12/2026  
+**Due:** Sunday, 27/12/2026, 23:59
+
+## The story
+
+A polling company wants to predict the result of the coming election. Five parties take part: A, B, C, D and E.
+
+The first analyst spent a lot of money on interviews. He kept going until he had exactly 2,000 voters of each party: `survey1.csv`. The boss was not impressed, and he was fired.
+
+The second analyst had a better plan and an even bigger bill: 10,000 people, chosen completely at random from all voters, `survey2.csv`. But in one of her sleepless nights of analysis her hand hit the delete key, and the party column was gone forever. She was fired too.
+
+Then the boss hired **you**:
+
+> "I have paid for two surveys and I still have no answer. Your budget for a new survey is 0 TL. I don't care how you do it. Tell me the result of this election!"
+
+## The data
+
+| Column | Meaning |
+|---|---|
+| `age` | age group |
+| `employment` | student, unemployed, employed or retired |
+| `education` | last school finished: primary, high school or university |
+| `residence` | urban or rural |
+| `income` | monthly income of the household, TL |
+| `party` | the party this person will vote for (**only in `survey1.csv`**) |
+
+Everybody votes, and everybody told the truth.
+
+## Your task
+
+Build a synthetic society of 100,000 voters with the same six columns as `survey1.csv`, including the party. It should be as close to the real society as possible. Compute the result of the election from this society.
+
+Explain to the boss how you built it and why he should believe you.
+
+**You may only use the techniques shown in the lectures of this course.**
+
+| Part | Points |
+|------------------------------------------------------------------------------------------|----------|
+| **Order** of the parties: 1st (4), 2nd (3), 3rd, 4th and 5th (1 each) | 10 |
+| **Percentages:** 10 − 0.2 × H, at least 0. H is the sum of the absolute errors of the five percentages | 10 |
+| **Inside the society:** 10 − 0.2 × G, at least 0. G is the same error, computed inside every age, employment, education, residence and income group, and averaged over the groups | 10 |
+| **Code and explanation** | 10 |
+
+Submit only this Rmd file. It must knit in a folder that holds the two data files.
+
+## Your work
+
+```{r}
+survey1 <- read.csv("survey1.csv")
+survey2 <- read.csv("survey2.csv")
+```
+
+### 1. A look at the two surveys
+
+Survey 1 tells us what kind of people vote for each party, but not how big the parties are: the analyst chose 2,000 of each himself. Survey 2 is a random sample, so it shows what the whole country looks like, but not who votes for whom. We need both.
+
+```{r}
+# Exploratory data analysis: histogram of income (log scale, because a few people are very rich)
+hist(log10(survey2$income), breaks = 50, main = "Income in survey 2", xlab = "log10 of income (TL)")
+```
+
+The incomes form four separate groups with empty gaps between them. We put the borders in these gaps.
+
+```{r}
+# Discretization with cut(): the edges are in the empty gaps
+income_group <- function(d) cut(d$income, c(0, 60000, 200000, 1000000, Inf), c("low", "middle", "high", "rich"))
+survey1$income_group <- income_group(survey1)
+survey2$income_group <- income_group(survey2)
+
+# Exploratory data analysis: percentages inside each party (survey 1) and among all voters (survey 2)
+features <- c("age", "employment", "education", "residence", "income_group")
+for (v in features) print(round(100 * rbind(
+  prop.table(table(survey1$party, survey1[[v]]), 1),
+  all_voters = prop.table(table(survey2[[v]])))))
+```
+
+The parties have different voters. For example, 46% of the C voters are 60 or older, but only 2% of the B voters are. Among all voters it is 19%. So C cannot have half of the votes: that alone would give 23%. This is the idea of our solution: **we look for the mix of the five parties that gives the country we see in survey 2.**
+
+### 2. How big is each party?
+
+A model that learns from survey 1 believes that every party has 20% of the votes, because the sample is balanced. Its probabilities must be corrected to the real shares, but we do not know them. So we find them step by step:
+
+1. Start with 20% for every party.
+2. Draw 10,000 people from survey 1 with these shares and train a neural network on them.
+3. Predict the party probabilities of the people in survey 2. Their average gives the new shares.
+4. Repeat until the shares stop moving.
+
+The network never sees the people of survey 2 during training; only the five shares come back from them.
+
+```{r}
+library(nnet)
+find_shares <- function(labelled, voters) {
+  shares <- c(A = 0.2, B = 0.2, C = 0.2, D = 0.2, E = 0.2)
+  history <- NULL
+  for (i in 1:40) {
+    # Sampling with probabilities: the parties get their current shares
+    train <- labelled[sample(nrow(labelled), replace = TRUE, prob = shares[labelled$party]), ]
+    # Neural network with one hidden layer (size: hidden neurons, decay: brake against overfitting)
+    net <- nnet(factor(party) ~ age + employment + education + residence + income_group, train,
+                size = 8, decay = 0.1, maxit = 200, trace = FALSE)
+    # The average probability of each party among the voters is its new share
+    shares <- colMeans(predict(net, voters))
+    history <- rbind(history, shares)
+  }
+  history
+}
+set.seed(1)
+history <- find_shares(survey1, survey2)
+matplot(100 * history, type = "l", lty = 1, col = 1:5, ylim = c(0, 45), xlab = "round", ylab = "share (%)")
+legend("topright", colnames(history), col = 1:5, lty = 1, horiz = TRUE)
+
+# Averaging several networks: the mean of the last 10 rounds is our estimate
+shares <- colMeans(tail(history, 10))
+round(100 * shares, 1)
+```
+
+In the first rounds C is ahead, because the model still thinks that all parties are equal. As the shares are corrected, D passes C, and after about 30 rounds the lines only move up and down a little. Our estimate: **D is first with about 34%, C is second with about 31%.**
+
+## Your society
+
+Keep the name `society`. It must have 100,000 rows and the columns `age`, `employment`, `education`, `residence`, `income` (a number, TL) and `party`.
+
+### 3. Building the society
+
+Now we know how many voters each party has, and survey 1 shows what kind of people they are. We generate each party on its own and put the five parties together. `syn()` builds a person column by column with decision trees: first the income, then an age that fits this income, then the employment, and so on. So the columns stay related to each other. The order matters: when we started with the age, some voters between 18 and 29 came out retired, but survey 2 has almost no such person. Starting with the income solved this.
+
+```{r, message=FALSE, results="hide"}
+library(synthpop)
+set.seed(2)
+# Rule-based simulation: first draw the party of every voter with our shares
+size <- table(sample(names(shares), 100000, replace = TRUE, prob = shares))
+# CART synthesis with syn(): new voters for each party, learned from its 2,000 voters in survey 1
+columns <- c("income", "age", "employment", "education", "residence")
+society <- do.call(rbind, lapply(names(size), function(p) data.frame(
+  syn(survey1[survey1$party == p, columns], k = size[[p]], seed = 1, print.flag = FALSE,
+      cart.minbucket = 10)$syn,      # at least 10 people in a leaf: fewer copies of real people
+  party = p)))
+society <- society[, names(survey1)[1:6]]      # the column order of survey 1
+```
+
+```{r}
+dim(society)
+head(society, 3)
+# Do the columns stay related? Employment inside each age group (%), first our society, then survey 2
+round(100 * prop.table(table(society$age, society$employment), 1))
+round(100 * prop.table(table(survey2$age, survey2$employment), 1))
+```
+
+### 4. Checking the society
+
+**Does it look like the country?** We compare the size of every group in our society and in survey 2 (%).
+
+```{r}
+# Fidelity: compare the margins
+checked <- cbind(society, income_group = income_group(society))
+for (v in features) print(round(100 * rbind(society = prop.table(table(checked[[v]])),
+                                            survey2 = prop.table(table(survey2[[v]]))), 1))
+```
+
+The largest difference is about 1 point.
+
+**Can a model tell our voters from real voters?** We mix 5,000 of each and ask a random forest. 0.5 means that it can only guess.
+
+```{r, message=FALSE}
+library(randomForest)
+set.seed(3)
+# Fidelity: discriminator with a random forest, out-of-bag accuracy
+mixed <- rbind(cbind(society[sample(nrow(society), 5000), columns], source = "synthetic"),
+               cbind(survey2[sample(nrow(survey2), 5000), columns], source = "real"))
+forest <- randomForest(factor(source) ~ ., mixed)
+round(1 - tail(forest$err.rate[, "OOB"], 1), 2)
+```
+
+The forest is almost guessing, so our voters look like real voters.
+
+**How do the groups vote?** The result inside every group of our society (%):
+
+```{r}
+# Exploratory data analysis: percentages of the parties inside each group
+for (v in features) print(round(100 * prop.table(table(checked[[v]], checked$party), 1)))
+```
+
+**Are our voters copies of real people?** We count how many are exactly the same as a person in survey 1 (%). For comparison, we do the same with the real people of survey 2.
+
+```{r}
+# Privacy: share of exact copies
+people <- function(d) do.call(paste, d[columns])
+round(100 * c(society = mean(people(society) %in% people(survey1)),
+              survey2 = mean(people(survey2) %in% people(survey1))), 1)
+```
+
+Some copies are natural: there are only five columns, and even among the real people of survey 2, 26% have a twin in survey 1. Our society has more copies (35%), because `syn()` learns from the people of survey 1 and uses their incomes. Larger leaves in the trees keep this number lower. There are no names in the data, but the copies should be checked again before the society is shared with others.
+
+**Does the method find the right result?** The first two checks cannot show this, because nobody knows the real result. So we make two elections of which we know the result. One half of survey 1 trains the network; the voters come from the other half, which the network never sees. In the second election C wins, to see that the method does not always say D.
+
+```{r}
+set.seed(4)
+half <- sample(nrow(survey1), 5000)
+other <- survey1[-half, ]
+truth <- rbind(shares, c(A = 0.10, B = 0.15, C = 0.35, D = 0.20, E = 0.20))
+for (i in 1:2) {
+  # Hold-out: voters with a known result, from the half that is not used for training
+  voters <- other[sample(nrow(other), 10000, replace = TRUE, prob = truth[i, other$party]), ]
+  real <- prop.table(table(voters$party))
+  found <- colMeans(tail(find_shares(survey1[half, ], voters), 10))
+  print(round(100 * rbind(real, found), 1))
+  cat("Sum of the absolute errors:", round(100 * sum(abs(found - real)), 1), "\n\n")
+}
+```
+
+The big picture is right: large parties come out large and small parties come out small, and in the second election the winner is found. But in the first election D wins by 4 points and the method puts C slightly ahead. So **when two parties are close, their order can be wrong.** For our real estimate the network learns from all 10,000 people, not from half of them, so we expect it to be somewhat better, but the race between D and C is not certain.
+
+## The result of the election
+
+Do not change this part. Your prediction is read from your society.
+
+```{r}
+votes  <- table(factor(society$party, c("A", "B", "C", "D", "E")))
+result <- 100 * prop.table(votes)
+round(result, 1)
+```
+
+## Explanation for the boss
+
+**Party D wins the election with about 34% of the votes.** C comes second with about 30%, followed by A (15%), E (13%) and B (8%).
+
+**How did I find this without a new survey?** Your two surveys complement each other. The first one shows what kind of people vote for each party. For example, almost half of C voters are 60 or older, and more than a third of E voters are unemployed. The second survey shows how many people from each of these groups live in the country. So I tried to find the mix of the five parties that best represents the country.
+
+Imagine we have five bottles of juice. The first survey tells us what each juice tastes like, and the second one tells us what the final mixture tastes like. We need to figure out how much juice from each bottle is in the mixture. We start with equal amounts. There are too many unemployed people in our mix, so we use less E. There are too few older people, so we use more C. We repeat this until the mixture matches. I used a computer model to do this with all the columns at the same time.
+
+Then I created a country of 100,000 voters using this mix and counted their votes.
+
+**Who votes for whom?** C gets 73% of the votes from people aged 60 or older, but only 9% from people under 30. A comes first among students, E among the unemployed and B among the rich. D wins because it is the first choice of the largest groups, including employed people, high school graduates and people living in cities.
+
+**Why should you believe me?**
+
+- The country I created looks very similar to the real one. The size of each group is within about 1 percentage point of your second survey.
+- I used another model to see if it could tell the difference between the voters I created and real voters. It was right 53% of the time, which is almost like tossing a coin.
+- I tested my method on two elections where I already knew the results. The vote shares of the parties were roughly correct in both elections, and I also predicted the winner correctly in one of them.
+
+**Where could I be wrong?** In the other election I tested, the top two parties were only 4 percentage points apart, and my method got their order wrong. D and C are also about 4 points apart in this election. My answer is still D because my method puts it first. Only C is close enough to beat it, while A, E and B are far behind.
