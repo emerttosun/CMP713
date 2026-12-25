@@ -132,15 +132,18 @@ Now we know how many voters each party has, and survey 1 shows what kind of peop
 
 ```{r, message=FALSE, results="hide"}
 library(synthpop)
-set.seed(2)
-# Rule-based simulation: first draw the party of every voter with our shares
-size <- table(sample(names(shares), 100000, replace = TRUE, prob = shares))
-# CART synthesis with syn(): new voters for each party, learned from its 2,000 voters in survey 1
 columns <- c("income", "age", "employment", "education", "residence")
-society <- do.call(rbind, lapply(names(size), function(p) data.frame(
-  syn(survey1[survey1$party == p, columns], k = size[[p]], seed = 1, print.flag = FALSE,
-      cart.minbucket = 10)$syn,      # at least 10 people in a leaf: fewer copies of real people
-  party = p)))
+build_society <- function(labelled, shares, n) {
+  # Rule-based simulation: first draw the party of every voter with our shares
+  size <- table(sample(names(shares), n, replace = TRUE, prob = shares))
+  # CART synthesis with syn(): new voters for each party, learned from its voters in the survey
+  do.call(rbind, lapply(names(size), function(p) data.frame(
+    syn(labelled[labelled$party == p, columns], k = size[[p]], seed = 1, print.flag = FALSE,
+        cart.minbucket = 10)$syn,      # at least 10 people in a leaf: fewer copies of real people
+    party = p)))
+}
+set.seed(2)
+society <- build_society(survey1, shares, 100000)
 society <- society[, names(survey1)[1:6]]      # the column order of survey 1
 ```
 
@@ -215,6 +218,25 @@ for (i in 1:2) {
 ```
 
 The big picture is right: large parties come out large and small parties come out small, and in the second election the winner is found. But in the first election D wins by 4 points and the method puts C slightly ahead. So **when two parties are close, their order can be wrong.** For our real estimate the network learns from all 10,000 people, not from half of them, so we expect it to be somewhat better, but the race between D and C is not certain.
+
+**Can our voters replace real voters?** We stay in the second election and build a small society from the training half. One random forest learns from these synthetic voters, another one from real people. Both must guess the party of the real voters that nobody has used for training.
+
+```{r, message=FALSE, results="hide"}
+set.seed(5)
+synthetic <- build_society(survey1[half, ], found, 5000)
+```
+
+```{r}
+# Utility: train on synthetic, test on real; compared with train on real, test on real
+real_half <- survey1[sample(half, replace = TRUE, prob = found[survey1$party[half]]), ]
+accuracy <- function(train) {
+  forest <- randomForest(factor(party) ~ income + age + employment + education + residence, train)
+  mean(predict(forest, voters) == voters$party)
+}
+round(c(trained_on_synthetic = accuracy(synthetic), trained_on_real = accuracy(real_half)), 2)
+```
+
+Both forests find the right party equally often (57%). So for learning who votes for whom, our voters are as useful as real ones.
 
 ## The result of the election
 
